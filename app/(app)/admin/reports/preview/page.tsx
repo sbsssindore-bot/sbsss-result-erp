@@ -25,6 +25,7 @@ export default async function Preview({ searchParams }: { searchParams: { exam?:
     ids = (await fetchAll((a, b) => sb.from('student_class_enrollments').select('id').eq('class_section_id', searchParams.cs!).eq('status', 'ACTIVE').order('roll_number').range(a, b))).map((e: any) => e.id);
   }
   if (!ids.length) return <div className="card"><p>No students selected.</p><Link className="text-maroon underline" href="/admin/reports">Back</Link></div>;
+  const allIds = ids;
   const capped = ids.length > MAX_CARDS;
   ids = ids.slice(0, MAX_CARDS);
   const cards = await loadCards(sb, exam.id, ids);
@@ -32,7 +33,7 @@ export default async function Preview({ searchParams }: { searchParams: { exam?:
   const qs = new URLSearchParams({ exam: exam.id });
   if (searchParams.cs) qs.set('cs', searchParams.cs);
   if (searchParams.class_id) qs.set('class_id', searchParams.class_id);
-  if (ids.length && searchParams.ids) qs.set('ids', ids.join(','));
+  if (allIds.length && searchParams.ids) qs.set('ids', allIds.join(','));
   const incomplete = cards.filter((c) => /incomplete/.test(c.summaryValue)).length;
   const backQuery = searchParams.class_id ? `&class_id=${searchParams.class_id}` : searchParams.cs ? `&cs=${searchParams.cs}` : '';
   const className = searchParams.class_id ? ROMAN[Number(searchParams.class_id)] : '';
@@ -43,7 +44,7 @@ export default async function Preview({ searchParams }: { searchParams: { exam?:
         <span className="flex-1 text-sm"><b>{cards.length}</b> report card(s){className ? ` · Class ${className}` : ''} · {exam.name}{incomplete ? ` · ${incomplete} with incomplete marks` : ''}</span>
         <PrintButton label="Print" /><a className="btn btn-sec" href={`/api/report-word?${qs}`}>Download Word</a><a className="btn" href={`/api/report-pdf?${qs}`}>Download PDF</a>
       </div>
-      {capped && <div className="no-print mb-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">Showing the first {MAX_CARDS} cards. This class has more students; generate smaller groups for the rest.</div>}
+      {capped && <div className="no-print mb-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">Preview, Print and Word show only the first {MAX_CARDS} cards. Download PDF includes all {allIds.length} selected students.</div>}
       <style dangerouslySetInnerHTML={{ __html: REPORT_CSS }} />
       <div className="overflow-x-auto bg-slate-300 p-3" style={{ ['--logo' as any]: `url(${logoUrl(settings)})` }} dangerouslySetInnerHTML={{ __html: html }} />
     </>
