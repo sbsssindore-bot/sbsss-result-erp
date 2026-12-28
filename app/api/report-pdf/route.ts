@@ -6,11 +6,11 @@ import { fetchAll } from '@/lib/db';
 import { loadCards } from '@/lib/reportData';
 import { renderCard, renderDocument } from '@/lib/reportCard';
 import { logoCssForPdf } from '@/lib/logo';
+import { embedReportSignatures, verifyReportSignatures } from '@/lib/reportSignatures';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
-const MAX_CARDS = 60;
 
 /** Server-side PDF. Uses the SAME renderCard() as the on-screen preview. */
 export async function GET(req: NextRequest) {
@@ -36,39 +36,22 @@ export async function GET(req: NextRequest) {
     ids = (await fetchAll((a, b) => ctx.sb.from('student_class_enrollments').select('id').eq('class_section_id', cs).eq('status', 'ACTIVE').order('roll_number').range(a, b))).map((e: any) => e.id);
   }
   if (!ids.length) return new Response('No students selected.', { status: 400 });
-  ids = ids.slice(0, MAX_CARDS);
+  ids = Array.from(new Set(ids));
   try {
     const cards = await loadCards(ctx.sb, examId, ids);
     if (!cards.length) return new Response('Nothing to print.', { status: 404 });
     const { data: settings } = await ctx.sb.from('school_settings').select('*').maybeSingle();
-    let html = renderDocument(cards.map(renderCard), await logoCssForPdf(settings));
-    // The preview is served by the website, but Chromium generates this PDF from
-    // about:blank via page.setContent(). Root-relative image paths do not resolve
-    // there, so embed both originals directly into the downloaded PDF HTML.
-    // Vercel serverless deployments may not include public assets in the
-    // function filesystem at /var/task/public. Fetch the deployed static assets
-    // by URL instead of reading local files.
-    const [sealResponse, signatureResponse] = await Promise.all([
-      fetch(new URL('/school-seal.webp', req.nextUrl.origin), { cache: 'no-store' }),
-      fetch(new URL('/khushboo-jha-signature.webp', req.nextUrl.origin), { cache: 'no-store' }),
-    ]);
-    if (!sealResponse.ok || !signatureResponse.ok) {
-      throw new Error(`Could not load report-card seal/signature assets (seal: ${sealResponse.status}, signature: ${signatureResponse.status})`);
-    }
-    const [seal, signature] = await Promise.all([
-      sealResponse.arrayBuffer(),
-      signatureResponse.arrayBuffer(),
-    ]);
-    html = html
-      .replaceAll('src="/school-seal.webp"', `src="data:image/webp;base64,${Buffer.from(seal).toString('base64')}"`)
-      .replaceAll('src="/khushboo-jha-signature.webp"', `src="data:image/webp;base64,${Buffer.from(signature).toString('base64')}"`);
+    if (cards.length !== ids.length) return new Response('Some selected report cards could not be generated. No incomplete backup was downloaded.', { status: 422 });
+    const html = embedReportSignatures(renderDocument(cards.map(renderCard), await logoCssForPdf(settings)));
     const browser = await puppeteer.launch({
       args: chromium.args, headless: 'shell',
       executablePath: process.env.CHROME_EXECUTABLE_PATH || (await chromium.executablePath()),
     });
     try {
       const page = await browser.newPage();
+      await page.emulateMediaType('print');
       await page.setContent(html, { waitUntil: 'load' });
+      await verifyReportSignatures(page, cards.length);
       const pdf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true, margin: { top: '7mm', bottom: '7mm', left: '7mm', right: '7mm' } });
       const name = (cards.length === 1 ? cards[0].fileName : `${cards[0].fileName.split('_Roll-')[0]}_all`) + '.pdf';
       return new Response(Buffer.from(pdf), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' } });
