@@ -8,6 +8,7 @@ import puppeteer from 'puppeteer-core';
 import { loadCards } from '../lib/reportData';
 import { renderCard, renderDocument } from '../lib/reportCard';
 import { logoCssForPdf } from '../lib/logo';
+import { embedReportSignatures, verifyReportSignatures } from '../lib/reportSignatures';
 
 const M = path.join(__dirname, '../supabase/migrations');
 function mockSb(db: PGlite) {
@@ -58,11 +59,12 @@ function mockSb(db: PGlite) {
   const sb = mockSb(db);
   const cards = (await Promise.all(ids.map((id) => loadCards(sb, EX, [id])))).flat();
   const settings = (await q('select * from school_settings'))[0];
-  const html = renderDocument(cards.map(renderCard), await logoCssForPdf(settings));
+  const html = embedReportSignatures(renderDocument(cards.map(renderCard), await logoCssForPdf(settings)));
   fs.mkdirSync('out', { recursive: true });
   fs.writeFileSync('out/cards.html', html);
   const browser = await puppeteer.launch({ args: chromium.args, headless: 'shell', executablePath: process.env.CHROME_EXECUTABLE_PATH || (await chromium.executablePath()) });
-  const page = await browser.newPage(); await page.setContent(html, { waitUntil: 'load' });
+  const page = await browser.newPage(); await page.emulateMediaType('print'); await page.setContent(html, { waitUntil: 'load' });
+  await verifyReportSignatures(page, cards.length);
   const pdf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true, margin: { top: '7mm', bottom: '7mm', left: '7mm', right: '7mm' } });
   await browser.close();
   fs.writeFileSync('out/report-cards-sample.pdf', pdf);
